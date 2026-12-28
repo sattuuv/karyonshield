@@ -41,7 +41,7 @@ post-quantum transport gaps, with plain-language fixes.
 
 ## Measured (v0.1, local)
 - 102 attack payloads blocked, 60+ normal requests allowed (test suite).
-- Rule engine: p50 0.008 ms, p95 0.008 ms per request (20k requests).
+- Rule engine: p50 ~0.010 ms, p95 ~0.017 ms per request (20k requests, re-measured 2026-12-28).
   Full middleware overhead in your app will be higher but still sub-ms class;
   run `npm run bench` and measure in your own stack before quoting numbers.
 

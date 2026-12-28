@@ -45,36 +45,59 @@ export function generateSigningKeys() {
     privateKey: privateKey.export({ type: "pkcs8", format: "pem" }),
   };
 }
+// Canonical JSON (sorted keys, recursively): a pack that round-trips
+// through a store that reorders keys (e.g. Postgres JSONB) must still
+// verify. Signing uses canonical form; verification also accepts the
+// legacy plain-JSON.stringify form so packs signed by v0.1 keep working.
+function canonicalJson(v) {
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return "[" + v.map(canonicalJson).join(",") + "]";
+  return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonicalJson(v[k])).join(",") + "}";
+}
 export function signRulePack(pack, privateKeyPem) {
-  const body = Buffer.from(JSON.stringify(pack));
+  const body = Buffer.from(canonicalJson(pack));
   return { pack, alg: "Ed25519", signature: sign(null, body, privateKeyPem).toString("base64") };
 }
 export function verifyRulePack(signed, publicKeyPem) {
   try {
-    return verify(null, Buffer.from(JSON.stringify(signed.pack)), publicKeyPem, Buffer.from(signed.signature, "base64"));
+    if (!signed || typeof signed !== "object" || signed.pack === undefined) return false;
+    if (signed.alg !== undefined && signed.alg !== "Ed25519") return false; // no alg confusion/downgrade
+    const sig = Buffer.from(String(signed.signature || ""), "base64");
+    return verify(null, Buffer.from(canonicalJson(signed.pack)), publicKeyPem, sig)
+      || verify(null, Buffer.from(JSON.stringify(signed.pack)), publicKeyPem, sig);
   } catch { return false; }
 }
 
 // ---- Auth Crypto: Argon2id when @node-rs/argon2 is installed, else scrypt -
 export async function hashPassword(password) {
-  try {
-    const argon = await import("@node-rs/argon2");
-    return await argon.hash(password, { algorithm: argon.Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
-  } catch {
-    const salt = randomBytes(16);
-    const hash = await scryptAsync(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
-    return `scrypt$32768$8$1$${salt.toString("base64")}$${hash.toString("base64")}`;
-  }
+  let argon = null;
+  try { argon = await import("@node-rs/argon2"); } catch { /* not installed: scrypt fallback */ }
+  // If Argon2id is installed but hashing fails, surface the error instead
+  // of silently downgrading the stored hash to scrypt.
+  if (argon) return argon.hash(password, { algorithm: argon.Algorithm.Argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 });
+  const salt = randomBytes(16);
+  const hash = await scryptAsync(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+  return `scrypt$32768$8$1$${salt.toString("base64")}$${hash.toString("base64")}`;
 }
 export async function verifyPassword(password, stored) {
-  if (stored.startsWith("$argon2")) {
-    const argon = await import("@node-rs/argon2");
-    return argon.verify(stored, password);
-  }
-  const [, N, r, p, salt, hash] = stored.split("$");
-  const calc = await scryptAsync(password, Buffer.from(salt, "base64"), 64,
-    { N: +N, r: +r, p: +p, maxmem: 64 * 1024 * 1024 });
-  const expected = Buffer.from(hash, "base64");
-  return calc.length === expected.length && timingSafeEqual(calc, expected);
+  // A malformed/corrupt stored hash is a failed login, never a 500, and
+  // attacker-influenced cost params must not turn verify into a memory DoS.
+  try {
+    if (typeof stored !== "string" || !stored) return false;
+    if (stored.startsWith("$argon2")) {
+      const argon = await import("@node-rs/argon2");
+      return await argon.verify(stored, password);
+    }
+    const [kind, Ns, rs, ps, salt, hash] = stored.split("$");
+    const N = +Ns, r = +rs, p = +ps;
+    if (kind !== "scrypt" || !salt || !hash) return false;
+    if (!Number.isInteger(N) || N < 1024 || N > 1048576 || (N & (N - 1)) !== 0) return false;
+    if (!Number.isInteger(r) || r < 1 || r > 32 || !Number.isInteger(p) || p < 1 || p > 16) return false;
+    const expected = Buffer.from(hash, "base64");
+    if (expected.length !== 64) return false;
+    const calc = await scryptAsync(password, Buffer.from(salt, "base64"), 64,
+      { N, r, p, maxmem: 64 * 1024 * 1024 });
+    return timingSafeEqual(calc, expected);
+  } catch { return false; }
 }
 export const newSessionToken = () => randomBytes(32).toString("base64url");

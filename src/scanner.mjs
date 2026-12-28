@@ -2,20 +2,35 @@
 // Secrets are always reported masked, never in full.
 const SECRET_PATTERNS = [
   ["OpenAI/AI API key", /\bsk-(proj-)?[A-Za-z0-9_-]{20,}\b/g],
+  ["Groq API key", /\bgsk_[A-Za-z0-9]{20,}\b/g],
   ["Google API key", /\bAIza[0-9A-Za-z_-]{35}\b/g],
   ["AWS access key", /\bAKIA[0-9A-Z]{16}\b/g],
   ["GitHub token", /\bgh[pousr]_[A-Za-z0-9]{30,}\b/g],
   ["Slack token", /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g],
   ["Stripe live key", /\bsk_live_[A-Za-z0-9]{16,}\b/g],
-  ["Private key block", /-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----/g],
+  ["npm token", /\bnpm_[A-Za-z0-9]{36}\b/g],
+  ["Telegram bot token", /\b\d{8,10}:[A-Za-z0-9_-]{35}\b/g],
+  ["JWT (possible service-role key)", /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g],
+  ["Database connection string with password", /\b(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp):\/\/[^:\s/'"]+:[^@\s/'"]+@/gi],
+  ["Private key block", /-----BEGIN (RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/g],
+  // Quoted assignment, and unquoted .env-style assignment (the common leak
+  // shape: `API_KEY=abcd…` with no quotes). Placeholder-ish values are
+  // filtered in scanTextForSecrets.
   ["Generic secret assignment", /\b(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{12,}['"]/gi],
+  ["Generic secret assignment", /\b(api[_-]?key|secret|password|token)\s*[:=]\s*[A-Za-z0-9_\-]{16,}\b/gi],
 ];
+const PLACEHOLDER = /(your|example|placeholder|changeme|xxxx|process\.env|import\.meta|<[^>]+>|\$\{)/i;
 const mask = (s) => s.length <= 8 ? "••••" : s.slice(0, 4) + "••••" + s.slice(-2);
 
 export function scanTextForSecrets(text = "", source = "text") {
   const findings = [];
+  const spans = []; // one secret = one finding, even if two patterns match it
   for (const [name, re] of SECRET_PATTERNS) {
     for (const m of String(text).matchAll(re)) {
+      if (PLACEHOLDER.test(m[0])) continue;
+      const start = m.index, end = m.index + m[0].length;
+      if (spans.some(([a, b]) => start < b && end > a)) continue;
+      spans.push([start, end]);
       findings.push({ severity: "critical", type: name, source, masked: mask(m[0]),
         fix: "Rotate this key now, move it to platform secret store, purge from git history." });
     }
@@ -41,9 +56,14 @@ export function scanHeaders(headers = {}) {
 /** PQ Transport Guard assessment from observed TLS facts (§15.1). */
 export function assessTransport({ tlsVersion = "", keyExchange = "", certDaysLeft = null } = {}) {
   const findings = [];
-  if (!/1\.3/.test(tlsVersion)) findings.push({ severity: "high", type: "TLS below 1.3", fix: "Enable TLS 1.3 on your host/CDN." });
-  if (!/mlkem|kyber/i.test(keyExchange)) findings.push({ severity: "medium", type: "No post-quantum key exchange",
+  const tls13 = /1\.3/.test(tlsVersion);
+  // Accept both spellings: "X25519MLKEM768" and "X25519+ML-KEM-768".
+  const pq = /ml-?kem|kyber/i.test(keyExchange);
+  if (!tls13) findings.push({ severity: "high", type: "TLS below 1.3", fix: "Enable TLS 1.3 on your host/CDN." });
+  if (!pq) findings.push({ severity: "medium", type: "No post-quantum key exchange",
     fix: "Enable hybrid X25519+ML-KEM-768 (Cloudflare: SSL/TLS → Edge Certificates → Post-quantum; or update your TLS stack). Protects against harvest-now-decrypt-later." });
-  if (certDaysLeft !== null && certDaysLeft < 14) findings.push({ severity: "high", type: `Certificate expires in ${certDaysLeft} days`, fix: "Renew/auto-renew the certificate now." });
-  return { postQuantumReady: findings.every((f) => f.type !== "No post-quantum key exchange"), findings };
+  if (certDaysLeft !== null && certDaysLeft < 14) findings.push({ severity: "high",
+    type: certDaysLeft < 0 ? `Certificate expired ${-certDaysLeft} days ago` : `Certificate expires in ${certDaysLeft} days`,
+    fix: "Renew/auto-renew the certificate now." });
+  return { postQuantumReady: tls13 && pq, findings };
 }

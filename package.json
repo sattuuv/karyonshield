@@ -1,1 +1,34 @@
-{"description":"Post-quantum-ready open-source security layer for any web app: attack blocking, secrets vault, auth crypto, scanner.","engines":{"node":">=18"},"exports":{".":"./src/index.mjs","./crypto":"./src/crypto.mjs","./express":"./src/express.mjs","./next":"./src/next.mjs","./scanner":"./src/scanner.mjs","./worker":"./src/worker.mjs"},"keywords":["security","waf","post-quantum","ml-kem","rate-limit","bot-protection"],"license":"MIT","name":"@karyon/shield","optionalDependencies":{"@node-rs/argon2":"^2.0.0"},"scripts":{"bench":"node scripts/bench.mjs","demo":"node examples/demo.mjs","test":"node --test"},"type":"module","version":"0.1.0"}
+{
+  "description": "Post-quantum-ready open-source security layer for any web app: attack blocking, secrets vault, auth crypto, scanner.",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./crypto": "./src/crypto.mjs",
+    "./express": "./src/express.mjs",
+    "./next": "./src/next.mjs",
+    "./scanner": "./src/scanner.mjs",
+    "./worker": "./src/worker.mjs"
+  },
+  "keywords": [
+    "security",
+    "waf",
+    "post-quantum",
+    "ml-kem",
+    "rate-limit",
+    "bot-protection"
+  ],
+  "license": "MIT",
+  "name": "@karyon/shield",
+  "optionalDependencies": {
+    "@node-rs/argon2": "^2.0.0"
+  },
+  "scripts": {
+    "bench": "node scripts/bench.mjs",
+    "demo": "node examples/demo.mjs",
+    "test": "node --test"
+  },
+  "type": "module",
+  "version": "0.1.1"
+}
