@@ -16,10 +16,16 @@ const SECRET_PATTERNS = [
   // Quoted assignment, and unquoted .env-style assignment (the common leak
   // shape: `API_KEY=abcd…` with no quotes). Placeholder-ish values are
   // filtered in scanTextForSecrets.
+  ["Resend API key", /\bre_[A-Za-z0-9]{24,}\b/g],
   ["Generic secret assignment", /\b(api[_-]?key|secret|password|token)\s*[:=]\s*['"][^'"]{12,}['"]/gi],
-  ["Generic secret assignment", /\b(api[_-]?key|secret|password|token)\s*[:=]\s*[A-Za-z0-9_\-]{16,}\b/gi],
+  // Unquoted .env value: base64 (+/=) and password punctuation included,
+  // so API_KEY=abcd+efgh/…== and password=P@ss…#… are not missed.
+  ["Generic secret assignment", /\b(api[_-]?key|secret|password|token)\s*[:=]\s*[A-Za-z0-9_+\/=\-]{16,}/gi],
+  ["Generic secret assignment", /\b(password)\s*[:=]\s*\S{12,}/gi],
 ];
-const PLACEHOLDER = /(your|example|placeholder|changeme|xxxx|process\.env|import\.meta|<[^>]+>|\$\{)/i;
+// Placeholder only when the VALUE starts with it: a real secret that merely
+// contains "your" later in the string must still be reported.
+const PLACEHOLDER = /(process\.env|import\.meta|<[^>]+>|\$\{|xxxx)|[:=]\s*['"]?(your|example|placeholder|changeme)[-_ ]/i;
 const mask = (s) => s.length <= 8 ? "••••" : s.slice(0, 4) + "••••" + s.slice(-2);
 
 export function scanTextForSecrets(text = "", source = "text") {
@@ -56,13 +62,15 @@ export function scanHeaders(headers = {}) {
 /** PQ Transport Guard assessment from observed TLS facts (§15.1). */
 export function assessTransport({ tlsVersion = "", keyExchange = "", certDaysLeft = null } = {}) {
   const findings = [];
-  const tls13 = /1\.3/.test(tlsVersion);
+  const tls13 = /1\.3(?!\d)/.test(tlsVersion); // "TLSv1.30" is not 1.3
   // Accept both spellings: "X25519MLKEM768" and "X25519+ML-KEM-768".
   const pq = /ml-?kem|kyber/i.test(keyExchange);
   if (!tls13) findings.push({ severity: "high", type: "TLS below 1.3", fix: "Enable TLS 1.3 on your host/CDN." });
   if (!pq) findings.push({ severity: "medium", type: "No post-quantum key exchange",
     fix: "Enable hybrid X25519+ML-KEM-768 (Cloudflare: SSL/TLS → Edge Certificates → Post-quantum; or update your TLS stack). Protects against harvest-now-decrypt-later." });
-  if (certDaysLeft !== null && certDaysLeft < 14) findings.push({ severity: "high",
+  if (certDaysLeft !== null && !Number.isFinite(certDaysLeft)) findings.push({ severity: "medium",
+    type: "Certificate expiry unknown", fix: "Check the certificate expiry date." });
+  else if (certDaysLeft !== null && certDaysLeft < 14) findings.push({ severity: "high",
     type: certDaysLeft < 0 ? `Certificate expired ${-certDaysLeft} days ago` : `Certificate expires in ${certDaysLeft} days`,
     fix: "Renew/auto-renew the certificate now." });
   return { postQuantumReady: tls13 && pq, findings };

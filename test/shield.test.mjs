@@ -204,3 +204,63 @@ test("upload guard: mime case/params, RIFF-but-not-WebP, bad size", () => {
   assert.equal(checkUpload({ filename: "clip.webp", mime: "image/webp", head: [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45] }).ok, false);
   assert.equal(checkUpload({ filename: "photo.png", mime: "image/png", size: -5, head: [0x89, 0x50, 0x4e, 0x47] }).ok, false);
 });
+
+test("2026-12-30 recheck: probe/SSRF/static-query bypass variants block, normal passes", () => {
+  const sh = block(); const H = { "user-agent": "Mozilla/5.0", "content-type": "application/json" };
+  for (const u of ["/wp-config.php", "/.npmrc", "/id_rsa", "/credentials.json", "/backup.sql.gz",
+    "/.env%20", "/.env::$DATA", "/.env%00.jpg", "/%c0%aeenv", "/admin-login/",
+    "/app.js?q=%3Cscript%3Ealert(1)%3C/script%3E", "/logo.png?next=http://169.254.169.254/"])
+    assert.equal(sh.evaluate({ method: "GET", url: u, headers: H, ip: ip() }).action, "block", u);
+  for (const u of ["/products?page=2&id=5&cat=shoes", "/docs?topic=document.cookie+explained",
+    "/admin-guide", "/app.js?v=123", "/style.css?v=2"])
+    assert.equal(sh.evaluate({ method: "GET", url: u, headers: H, ip: ip() }).action, "allow", u);
+  for (const body of ['{"url":"http://127.1"}', '{"avatarUrl":"http://[::ffff:127.0.0.1]"}',
+    '{"webhook_url":"//localhost/admin"}', '{"url":"http://\\u006cocalhost/admin"}',
+    '{"x":"\\u003cscript\\u003ealert(1)"}'])
+    assert.equal(sh.evaluate({ method: "POST", url: "/api/x", headers: H, ip: ip(), body }).action, "block", body);
+  assert.equal(sh.evaluate({ method: "GET", url: "/", ip: ip(),
+    headers: { ...H, "x-forwarded-host": "<script>alert(1)</script>" } }).action, "block");
+});
+
+test("2026-12-30 recheck: config merge, malformed req, async logger, latency", async () => {
+  const partial = createShield({ mode: "block", rate: { strict: 5 } });
+  let last; for (let i = 0; i < 400; i++) last = partial.evaluate({ method: "GET", url: "/x", ip: "198.51.100.9" });
+  assert.equal(last.action, "challenge"); // normal limit still applies
+  const sh = block();
+  assert.equal(sh.evaluate(null).action, "allow");
+  assert.equal(sh.evaluate({ method: 123, url: "/", headers: { "x-forwarded-for": ["1.2.3.4"] } }).action, "allow");
+  let unhandled = false; const onUnhandled = () => { unhandled = true; };
+  process.on("unhandledRejection", onUnhandled);
+  createShield({ mode: "block", onEvent: async () => { throw new Error("logger down"); } })
+    .evaluate({ method: "GET", url: "/.env", ip: ip() });
+  await new Promise((r) => setTimeout(r, 50));
+  process.off("unhandledRejection", onUnhandled);
+  assert.equal(unhandled, false);
+  const t0 = performance.now();
+  sh.evaluate({ method: "POST", url: "/x", ip: ip(), headers: { "content-type": "text/plain" },
+    body: "select x from y ".repeat(4000) });
+  assert.ok(performance.now() - t0 < 50, "crafted SQL-ish body must stay fast");
+  const t1 = performance.now();
+  sh.evaluate({ method: "POST", url: "/x", ip: ip(), body: { a: new Array(2_000_000).fill(1) } });
+  assert.ok(performance.now() - t1 < 100, "huge array body must stay bounded");
+});
+
+test("2026-12-30 recheck: vault tag length, pack NaN, scanner, upload", () => {
+  const key = generateMasterKey(); const rec = encryptSecret("s3cret-value", key);
+  const trunc = JSON.parse(JSON.stringify(rec));
+  trunc.data.tag = Buffer.from(rec.data.tag, "base64").subarray(0, 4).toString("base64");
+  assert.throws(() => decryptSecret(trunc, key));
+  assert.equal(decryptSecret(rec, key), "s3cret-value");
+  const { publicKey, privateKey } = generateSigningKeys();
+  const signed = signRulePack({ a: null }, privateKey);
+  assert.equal(verifyRulePack({ ...signed, pack: { a: NaN } }, publicKey), false);
+  assert.equal(scanTextForSecrets("API_KEY=" + "abcd+efgh/ijkl+mnop/qrst==").length, 1);
+  assert.equal(scanTextForSecrets("password=" + "P@ssw0rd!With#Special99").length, 1);
+  assert.equal(scanTextForSecrets("api_key = 'abc-your-real-key-abcdefghij'").length, 1);
+  assert.equal(assessTransport({ tlsVersion: "TLSv1.30", keyExchange: "X25519MLKEM768", certDaysLeft: 90 }).postQuantumReady, false);
+  assert.equal(checkUpload({ filename: "movie.mp4", mime: "video/mp4", size: 10, head: [0x4d, 0x5a, 0x90, 0] }).ok, false);
+  assert.equal(checkUpload({ filename: "shell.php.png", mime: "image/png", size: 10, head: [0x89, 0x50, 0x4e, 0x47] }).ok, false);
+  assert.equal(checkUpload({ filename: "data.csv", mime: "application/vnd.ms-excel", size: 10 }).ok, true);
+  const htmlHead = [..."<script>alert(1)</script>"].map((c) => c.charCodeAt(0));
+  assert.equal(checkUpload({ filename: "note.txt", mime: "text/plain", size: 25, head: htmlHead }).ok, false);
+});

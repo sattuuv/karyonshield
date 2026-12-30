@@ -17,8 +17,14 @@ function gcmEncrypt(key, plaintext) {
   return { nonce: nonce.toString("base64"), tag: c.getAuthTag().toString("base64"), ct: ct.toString("base64") };
 }
 function gcmDecrypt(key, { nonce, tag, ct }) {
-  const d = createDecipheriv("aes-256-gcm", key, Buffer.from(nonce, "base64"));
-  d.setAuthTag(Buffer.from(tag, "base64"));
+  const nonceBuf = Buffer.from(String(nonce || ""), "base64");
+  const tagBuf = Buffer.from(String(tag || ""), "base64");
+  // Reject truncated tags/nonces: Node accepts a 4-byte GCM tag, which
+  // would silently weaken tamper resistance to ~2^32 if a record is edited.
+  if (nonceBuf.length !== 12 || tagBuf.length !== 16)
+    throw new Error("invalid vault record (nonce/tag length)");
+  const d = createDecipheriv("aes-256-gcm", key, nonceBuf);
+  d.setAuthTag(tagBuf);
   return Buffer.concat([d.update(Buffer.from(ct, "base64")), d.final()]);
 }
 /** Encrypt a secret. Store the returned object anywhere; master key stays in platform secret store. */
@@ -50,6 +56,9 @@ export function generateSigningKeys() {
 // verify. Signing uses canonical form; verification also accepts the
 // legacy plain-JSON.stringify form so packs signed by v0.1 keep working.
 function canonicalJson(v) {
+  // NaN/Infinity must not canonicalize to "null" (a signed {a:null} pack
+  // would otherwise verify after tampering a to NaN in-process).
+  if (typeof v === "number" && !Number.isFinite(v)) return JSON.stringify("__" + String(v) + "__");
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (Array.isArray(v)) return "[" + v.map(canonicalJson).join(",") + "]";
   return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + canonicalJson(v[k])).join(",") + "}";
@@ -63,8 +72,14 @@ export function verifyRulePack(signed, publicKeyPem) {
     if (!signed || typeof signed !== "object" || signed.pack === undefined) return false;
     if (signed.alg !== undefined && signed.alg !== "Ed25519") return false; // no alg confusion/downgrade
     const sig = Buffer.from(String(signed.signature || ""), "base64");
-    return verify(null, Buffer.from(canonicalJson(signed.pack)), publicKeyPem, sig)
-      || verify(null, Buffer.from(JSON.stringify(signed.pack)), publicKeyPem, sig);
+    if (verify(null, Buffer.from(canonicalJson(signed.pack)), publicKeyPem, sig)) return true;
+    // Legacy fallback only for plain-JSON packs: JSON.stringify collapses
+    // NaN/Infinity to null, so a tampered {a:NaN} must not verify against
+    // a signature over {a:null} through the legacy form.
+    const hasNonJson = (v) => typeof v === "number" ? !Number.isFinite(v)
+      : v && typeof v === "object" ? Object.values(v).some(hasNonJson) : false;
+    return !hasNonJson(signed.pack) &&
+      verify(null, Buffer.from(JSON.stringify(signed.pack)), publicKeyPem, sig);
   } catch { return false; }
 }
 
