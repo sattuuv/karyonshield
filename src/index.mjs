@@ -3,9 +3,10 @@
 
 const PROBES = [
   /\/\.env(\.|$|\/)/i, /\/\.git(\/|$)/i, /\/\.aws(\/|$)/i, /\/\.ssh(\/|$)/i,
-  /\.(sql|bak|backup|old|swp|pem|key|p12|pfx)$/i,
+  /\/\.(svn|hg|npmrc|pypirc|netrc|dockerenv)(\/|$)/i, /\/(id_rsa|id_ed25519|id_ecdsa)(\.|$)/i,
+  /\.(sql|bak|backup|old|swp|pem|key|p12|pfx)(\.(gz|zip|tar|xz|7z))?(\/|$)/i,
   /\/(wp-admin|wp-login\.php|phpmyadmin|adminer|xmlrpc\.php)(\/|$|\?)/i,
-  /\/(config|configuration|settings)\.(php|json|ya?ml|ini|xml)$/i,
+  /\/(wp-config|config|configuration|settings|credentials|secrets|service-account)\.(php|json|ya?ml|ini|xml)$/i,
   /\/(actuator|debug|trace|heapdump|metrics)(\/|$)/i,
 ];
 
@@ -17,14 +18,16 @@ const INJECTION = [
   /'\s*or\s+'?\d+'?\s*=\s*'?\d+/i, /\bor\s+1\s*=\s*1\b/i,
   /;\s*(drop|delete|truncate|alter)\s+table\b/i, /\binsert\s+into\b.{0,200}?\bvalues\b/i,
   /\b(sleep|benchmark|pg_sleep|waitfor\s+delay)\s*\(/i,
-  /'\s*;\s*--/, /'--/, /'\/\*/, /\bexec(\s|\+)+(xp_|sp_)/i,
+  /'\s*;\s*--/, /'--/, /'\/\*/, /'\s*#(?![0-9])/, /\bexec(\s|\+)+(xp_|sp_)/i,
   // XSS. `javascript:` requires code right after the colon so prose like
   // "JavaScript: The Good Parts" in a comment/title is not blocked.
   /<\s*script\b/i, /javascript:[^\s'"]/i,
   /<[^>]{0,300}\bon\w+\s*=/i,
   /\bon\w+\s*=\s*["']?\s*(alert|prompt|confirm|fetch|eval|document|window|location|this\.|javascript:)/i,
   /<\s*(iframe|object|embed|svg|math)\b[^>]*\bon\w+\s*=/i,
-  /(?:^|[=+(\[,;])\s*document\s*\.\s*cookie\b|document\s*\.\s*cookie\s*[=;+\])]/i,
+  // document.cookie in an operator position ending a value (exfil shape),
+  // not a docs/search query like ?topic=document.cookie+explained.
+  /(?:^|[=+(\[,;])\s*document\s*\.\s*cookie\s*(?:$|[;)\]},&])|document\s*\.\s*cookie\s*[=;+\])]/i,
   // Command / template injection. A bare `&` is a query separator, not a
   // shell operator here: `?page=2&id=5` and `&cat=shoes` are normal traffic
   // and must never match. Commands also need an argument shape, so prose
@@ -36,14 +39,14 @@ const INJECTION = [
 ];
 
 const TRAVERSAL = [/\.\.[/\\]/, /%2e%2e/i, /\.\.%2f/i, /\.\.;/, /%c0%(af|9c)/i, /\/etc\/passwd\b/i, /\/proc\/self\b/i, /\0/];
-const PRIVATE_HOST = String.raw`(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|2130706433|0x7f[0-9a-f]{6}|0177\.0\.0\.1)`;
+const PRIVATE_HOST = String.raw`(?:localhost|127(?:\.\d+){1,3}|0\.0\.0\.0|0|\[(?:0*:){2,7}0*1\]|\[::ffff:(?:127\.\d+\.\d+\.\d+|7f00:1)\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|2130706433|2852039166|167772161|3232235521|0x7f[0-9a-f]{6}|0x7f\.0\.0\.1|0177(?:\.0+){2}\.0*1|017700000001)`;
 const SSRF = [
   /169\.254\.169\.254/, /metadata\.google\.internal/i, /100\.100\.100\.200/,
   /\bfile:\/\//i, /\bgopher:\/\//i, /\bdict:\/\//i,
   // Param pointing at a private host. Covers query (`?next=http://127.…`),
   // form (`url=http://…`) and JSON bodies (`{"url":"http://localhost…"}`),
   // while a comment merely mentioning http://localhost:3000 passes.
-  new RegExp(String.raw`\b(url|uri|target|redirect|callback|fetch|proxy|dest|host|next|return|continue|goto|endpoint|webhook|image|src|link)["']?\s*[:=]\s*["']?https?://${PRIVATE_HOST}`, "i"),
+  new RegExp(String.raw`\b\w*(url|uri|target|redirect|callback|fetch|proxy|dest|host|next|return|continue|goto|endpoint|webhook|image|src|link)["']?\s*[:=]\s*["']?(?:https?:)?//${PRIVATE_HOST}`, "i"),
 ];
 // True scanners vs generic HTTP clients: curl/python-requests/go-http-client
 // are normal API clients, so they only add a weak signal (blueprint §5: one
@@ -53,8 +56,10 @@ const GENERIC_CLIENT_UA = /(python-requests\/|go-http-client\/|curl\/7|libwww-pe
 // txt/xml/map are NOT static-bypassed: config.xml/settings.xml are probes,
 // .txt endpoints are often dynamic, and source maps leak source code.
 const STATIC = /\.(css|js|mjs|png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|mp4|webm)$/i;
-const STRICT_ROUTES = [/\/login\b/i, /\/signin\b/i, /\/auth\b/i, /\/otp\b/i, /\/verify\b/i, /\/password\b/i, /\/reset\b/i, /\/signup\b/i, /\/register\b/i];
-const ADMIN_ROUTES = [/\/admin\b/i, /\/dashboard\/admin\b/i, /\/wp-admin\b/i];
+// Segment-boundary match: /password-strength-check and /admin-guide are
+// normal pages, not credential/admin surfaces.
+const STRICT_ROUTES = [/\/(login|signin|auth|otp|verify|password|reset|signup|register)(\.php)?(\/|$|\?)/i];
+const ADMIN_ROUTES = [/\/admin(\.php)?(\/|$|\?)/i, /\/dashboard\/admin(\/|$|\?)/i, /\/wp-admin(\/|$|\?)/i];
 
 export const SECURITY_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'",
@@ -67,8 +72,10 @@ export const SECURITY_HEADERS = {
 };
 
 function normalize(s = "") {
-  let out = String(s);
-  for (let i = 0; i < 3; i++) {
+  // JSON unicode escapes (\u003cscript, http://\u006cocalhost) decode in
+  // the downstream JSON parser, so inspect the decoded form too.
+  let out = String(s).replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  for (let i = 0; i < 5; i++) {
     try { const d = decodeURIComponent(out.replace(/\+/g, " ")); if (d === out) break; out = d; }
     catch { break; }
   }
@@ -78,12 +85,17 @@ function normalize(s = "") {
 // /%2eenv, /.%65nv and /%252eenv all classify as /.env), backslashes folded,
 // `;path-params` (Tomcat-style) and trailing dots (Windows/IIS) stripped.
 function classifyPath(pathname) {
-  let out = String(pathname);
-  for (let i = 0; i < 3; i++) {
+  // Overlong UTF-8 (%c0%ae = '.', %c0%af = '/') is decoded by some legacy
+  // stacks; fold it before classification.
+  let out = String(pathname).replace(/%c0%ae/gi, ".").replace(/%c0%(af|9c)/gi, "/");
+  for (let i = 0; i < 5; i++) {
     try { const d = decodeURIComponent(out); if (d === out) break; out = d; }
     catch { break; }
   }
-  return out.replace(/\\/g, "/").replace(/;[^/]*/g, "").replace(/\.+$/, "");
+  return out.split("\0")[0]              // /.env%00.jpg classifies as /.env
+    .replace(/\\/g, "/").replace(/;[^/]*/g, "")
+    .replace(/::\$DATA$/i, "")          // Windows NTFS ADS: /.env::$DATA
+    .replace(/[\s.]+$/, "");            // trailing space/tab/dot (IIS/Windows)
 }
 function hashIp(ip = "") { // logs never store raw IP by default (blueprint §4)
   let h = 0; for (const c of String(ip)) h = ((h << 5) - h + c.charCodeAt(0)) | 0;
@@ -93,26 +105,40 @@ function jsonDepth(v, d = 0, ancestors = new Set(), budget = { n: 100000 }) {
   if (d > 12 || v === null || typeof v !== "object" || ancestors.has(v) || budget.n-- <= 0) return d;
   ancestors.add(v);
   let max = d;
-  for (const x of Object.values(v)) max = Math.max(max, jsonDepth(x, d + 1, ancestors, budget));
+  // Iterate without Object.values(): that allocates a copy of a huge
+  // array before the budget can stop the walk (2M-element body: ~136 ms).
+  const values = Array.isArray(v) ? v : Object.values(v);
+  for (let i = 0; i < values.length; i++) {
+    if (budget.n <= 0) break; // budget must stop the whole walk, not one call
+    max = Math.max(max, jsonDepth(values[i], d + 1, ancestors, budget));
+  }
   ancestors.delete(v);
   return max;
 }
 // Body -> text without ever throwing: circular refs and BigInt values in a
 // parsed body must not crash evaluate() (fail-open, blueprint §16).
 function bodyText(body) {
-  if (typeof body === "string") return body;
-  if (!body) return "";
+  if (typeof body === "string") return { text: body, approxLength: body.length };
+  if (!body) return { text: "", approxLength: 0 };
   const seen = new WeakSet();
+  let approxLength = 0;
   try {
-    return JSON.stringify(body, (k, val) => {
+    // Inspection only reads the first 64 KB, so cap what stringify walks:
+    // a 2M-element array body must not cost hundreds of ms here. The
+    // approxLength still reflects the full body for the KS-12 size guard.
+    const text = JSON.stringify(body, (k, val) => {
+      approxLength += String(k).length + 2;
       if (typeof val === "bigint") return String(val);
+      if (typeof val === "string") { approxLength += val.length; return val.length > 65536 ? val.slice(0, 65536) : val; }
+      if (Array.isArray(val)) { approxLength += val.length * 2; return val.length > 1000 ? val.slice(0, 1000) : val; }
       if (val && typeof val === "object") {
         if (seen.has(val)) return "[circular]";
         seen.add(val);
       }
       return val;
     }) || "";
-  } catch { return ""; }
+    return { text, approxLength: Math.max(approxLength, text.length) };
+  } catch { return { text: "", approxLength: 0 }; }
 }
 const utf8 = new TextEncoder(); // Buffer does not exist on edge runtimes
 function byteLength(s) { return s.length > 1_000_000 ? s.length : utf8.encode(s).length; }
@@ -140,6 +166,13 @@ export function createShield(config = {}) {
     onEvent: null,              // async logger, never blocks response
     ...config,
   };
+  // Nested config merges instead of replacing: {rate:{strict:5}} must not
+  // silently disable the normal/api limits (undefined limit = never hit).
+  cfg.rate = { normal: 300, strict: 10, api: 600, windowMs: 60_000, ...(config.rate || {}) };
+  cfg.autoBan = { afterBlocks: 5, banMs: 15 * 60_000, ...(config.autoBan || {}) };
+  cfg.mode = String(cfg.mode).toLowerCase() === "block" ? "block" : "monitor";
+  for (const k of ["allowIps", "allowPaths", "honeypotPaths", "corsOrigins"])
+    if (typeof cfg[k] === "string") cfg[k] = [cfg[k]];
 
   const buckets = new Map();    // ip|class -> {count, reset}
   const strikes = new Map();    // ip -> {blocks, bannedUntil, lastBlock}
@@ -159,13 +192,15 @@ export function createShield(config = {}) {
   }
 
   function evaluate(req = {}) {
+    if (!req || typeof req !== "object") req = {};
     const started = performance.now();
-    const method = (req.method || "GET").toUpperCase();
-    const rawUrl = req.url || "/";
+    const method = String(req.method || "GET").toUpperCase();
+    const rawUrl = String(req.url || "/");
     let pathname = rawUrl, search = "";
     try { const u = new URL(rawUrl, "http://shield.local"); pathname = u.pathname; search = u.search; } catch {}
     const path = classifyPath(pathname);
-    const ip = req.ip || req.headers?.["x-forwarded-for"]?.split(",")[0]?.trim() || "unknown";
+    const xff = req.headers?.["x-forwarded-for"];
+    const ip = req.ip || String(Array.isArray(xff) ? xff[0] : xff || "").split(",")[0]?.trim() || "unknown";
     const headers = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
     const reasons = []; let score = 0;
     const add = (rule, pts, detail) => { score += pts; reasons.push({ rule, pts, detail }); };
@@ -181,7 +216,11 @@ export function createShield(config = {}) {
         mode: cfg.mode, ms: +(performance.now() - started).toFixed(3),
         alert: reasons.some((r) => ["KS-01", "KS-11"].includes(r.rule)) && wouldBlock,
       };
-      if (cfg.onEvent && (score > 0)) queueMicrotask(() => { try { cfg.onEvent(event); } catch {} });
+      if (cfg.onEvent && (score > 0)) queueMicrotask(() => {
+        // Async logger: a rejected promise must not become an unhandled
+        // rejection that crashes the host process.
+        try { Promise.resolve(cfg.onEvent(event)).catch(() => {}); } catch {}
+      });
       // Kill switch means fully off: no security headers either, so a CSP
       // that broke the app stops being applied the moment Shield is off.
       const outHeaders = disabled ? {}
@@ -203,28 +242,52 @@ export function createShield(config = {}) {
     // /.env.css, /config.xml and /wp-admin/x.css cannot slip through as
     // "static assets". Path-override headers are probe-checked too.
     const overridePath = headers["x-original-url"] || headers["x-rewrite-url"] || "";
-    if (cfg.honeypotPaths.some((p) => p.toLowerCase() === path.toLowerCase())) add("KS-01", 100, "honeypot path");
+    if (cfg.honeypotPaths.some((p) => p.toLowerCase().replace(/\/+$/, "") === path.toLowerCase().replace(/\/+$/, ""))) add("KS-01", 100, "honeypot path");
     else if (PROBES.some((r) => r.test(path)) || (overridePath && PROBES.some((r) => r.test(classifyPath(overridePath.split("?")[0])))))
       add("KS-01", 100, "secret/config probe");
-    if (score === 0 && (STATIC.test(path) || path.startsWith("/_next/static") || path === "/favicon.ico")) return finish("allow");
+    if (score === 0 && (STATIC.test(path) || path.startsWith("/_next/static") || path === "/favicon.ico")) {
+      // Static assets skip rate/body checks, but a payload in the query
+      // string (/app.js?q=<script>…, /logo.png?next=http://169.254.169.254)
+      // is still inspected; clean cache-busters (?v=123) pass untouched.
+      if (search) {
+        const q = normalize(search.slice(0, 8192));
+        if (INJECTION.some((r) => r.test(q))) add("KS-02", 80, "injection pattern");
+        if (TRAVERSAL.some((r) => r.test(q))) add("KS-03", 80, "path traversal");
+        if (SSRF.some((r) => r.test(q))) add("KS-04", 80, "SSRF target");
+        if (score > 0) return finish(score >= cfg.blockAt ? "block" : "challenge");
+      }
+      return finish("allow");
+    }
 
-    const text = bodyText(req.body);
+    const { text, approxLength } = bodyText(req.body);
     // KS-02 covers URL/query/headers/body (blueprint §6): header-borne
     // payloads (Log4Shell UA, XSS referer, SQLi cookie) are inspected too.
-    const headerText = ["user-agent", "referer", "cookie", "x-forwarded-for", "x-original-url", "x-rewrite-url"]
+    const headerText = ["user-agent", "referer", "cookie", "x-forwarded-for", "x-original-url", "x-rewrite-url", "host", "x-forwarded-host"]
       .map((h) => (headers[h] || "").slice(0, 2048)).join(" ");
-    const haystack = normalize(rawUrl.slice(0, 8192) + " " + headerText + " " + text.slice(0, 65536));
-    // KS-02 injection, KS-03 traversal, KS-04 SSRF
-    if (INJECTION.some((r) => r.test(haystack))) add("KS-02", 80, "injection pattern");
-    if (TRAVERSAL.some((r) => r.test(haystack))) add("KS-03", 80, "path traversal");
-    if (SSRF.some((r) => r.test(haystack))) add("KS-04", 80, "SSRF target");
+    // Inspect URL, headers and body as separate segments: joining them
+    // with spaces makes end-of-value patterns (document.cookie exfil vs
+    // ?topic=document.cookie+explained) indistinguishable.
+    const segments = [normalize(rawUrl.slice(0, 8192)), normalize(headerText),
+      normalize(text.slice(0, 65536))];
+    // KS-02 injection, KS-03 traversal, KS-04 SSRF. The SELECT…FROM…WHERE
+    // pattern is the one expensive regex on crafted input ("select x from
+    // y " repeated, no WHERE: ~88 ms); it cannot match without WHERE, so
+    // skip it (and INSERT…VALUES) when the cheap keyword is absent.
+    const injectionHit = segments.some((seg) => {
+      const lower = seg.toLowerCase();
+      return INJECTION.some((r, i) =>
+        (i === 1 && !lower.includes("where")) || (i === 5 && !lower.includes("values")) ? false : r.test(seg));
+    });
+    if (injectionHit) add("KS-02", 80, "injection pattern");
+    if (segments.some((seg) => TRAVERSAL.some((r) => r.test(seg)))) add("KS-03", 80, "path traversal");
+    if (segments.some((seg) => SSRF.some((r) => r.test(seg)))) add("KS-04", 80, "SSRF target");
     // KS-07 scanner fingerprint
     const ua = headers["user-agent"] || "";
     if (SCANNER_UA.test(ua)) add("KS-07", 40, "scanner user-agent");
     else if (GENERIC_CLIENT_UA.test(ua)) add("KS-07", 10, "generic HTTP client");
     if (method !== "GET" && method !== "HEAD" && !headers["content-type"] && req.body) add("KS-12", 20, "missing content-type");
     // KS-12 payload guard
-    const bodyBytes = req.bodyBytes ?? (typeof req.body === "string" ? byteLength(req.body) : text.length);
+    const bodyBytes = req.bodyBytes ?? (typeof req.body === "string" ? byteLength(req.body) : approxLength);
     if (bodyBytes > cfg.maxBodyBytes) add("KS-12", 60, "oversized body");
     if (req.body && typeof req.body === "object" && jsonDepth(req.body) > 10) add("KS-12", 40, "JSON too deep");
     // KS-10 CORS allowlist
@@ -265,11 +328,16 @@ const UPLOAD_OK = {
   png: ["image/png", [0x89, 0x50, 0x4e, 0x47]], jpg: ["image/jpeg", [0xff, 0xd8, 0xff]],
   jpeg: ["image/jpeg", [0xff, 0xd8, 0xff]], gif: ["image/gif", [0x47, 0x49, 0x46]],
   webp: ["image/webp", [0x52, 0x49, 0x46, 0x46]], pdf: ["application/pdf", [0x25, 0x50, 0x44, 0x46]],
-  txt: ["text/plain", null], csv: ["text/csv", null], mp4: ["video/mp4", null], webm: ["video/webm", null],
+  txt: ["text/plain", null], csv: ["text/csv", null],
+  mp4: ["video/mp4", null], webm: ["video/webm", [0x1a, 0x45, 0xdf, 0xa3]], // EBML
 };
 export function checkUpload({ filename = "", mime = "", size = 0, head = null, maxBytes = 25_000_000 } = {}) {
   const name = String(filename).trim();
   const ext = name.split(".").pop()?.toLowerCase();
+  // shell.php.png: a dangerous inner extension is rejected even when the
+  // final extension and magic bytes look like an image.
+  if (name.split(".").slice(1, -1).some((e) => /^(php|phtml|exe|sh|bat|cmd|js|mjs|html?|svg|jsp|asp|aspx|py|rb|pl)$/i.test(e)))
+    return { ok: false, rule: "KS-09", reason: "executable/script upload rejected" };
   if (/\.(php|phtml|exe|sh|bat|cmd|js|mjs|html?|svg|jsp|asp|aspx|py|rb|pl)$/i.test(name))
     return { ok: false, rule: "KS-09", reason: "executable/script upload rejected" };
   if (!Number.isFinite(size) || size < 0) return { ok: false, rule: "KS-09", reason: "invalid file size" };
@@ -277,10 +345,21 @@ export function checkUpload({ filename = "", mime = "", size = 0, head = null, m
   const spec = UPLOAD_OK[ext];
   if (!spec) return { ok: false, rule: "KS-09", reason: `extension .${ext} not allowed` };
   const cleanMime = String(mime).split(";")[0].trim().toLowerCase();
-  if (cleanMime && cleanMime !== spec[0] && !(ext === "csv" && cleanMime === "text/plain"))
+  if (cleanMime && cleanMime !== spec[0] &&
+      !(ext === "csv" && ["text/plain", "application/vnd.ms-excel"].includes(cleanMime)))
     return { ok: false, rule: "KS-09", reason: "MIME does not match extension" };
   if (head && spec[1] && !spec[1].every((b, i) => head[i] === b))
     return { ok: false, rule: "KS-09", reason: "file content does not match extension (magic bytes)" };
+  // MP4 carries "ftyp" at bytes 4-7; an .exe renamed .mp4 must not pass.
+  if (head && ext === "mp4" && !(head.length >= 8 && [0x66, 0x74, 0x79, 0x70].every((b, i) => head[4 + i] === b)))
+    return { ok: false, rule: "KS-09", reason: "file content does not match extension (magic bytes)" };
+  // A .txt/.csv that is really HTML/script markup is a stored-XSS shape
+  // when later served inline.
+  if (head && (ext === "txt" || ext === "csv")) {
+    const headText = String.fromCharCode(...[...head].slice(0, 64)).toLowerCase();
+    if (/^\s*<(script|html|!doctype|svg|iframe)\b/.test(headText))
+      return { ok: false, rule: "KS-09", reason: "file content does not match extension (markup in text file)" };
+  }
   // RIFF alone is also WAV/AVI; a real WebP carries "WEBP" at bytes 8-11.
   if (head && ext === "webp" && !(head.length >= 12 && [0x57, 0x45, 0x42, 0x50].every((b, i) => head[8 + i] === b)))
     return { ok: false, rule: "KS-09", reason: "file content does not match extension (magic bytes)" };
