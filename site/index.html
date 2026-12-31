@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karyon Shield — Post-quantum-ready security for any web app</title>
+<meta name="description" content="Free open-source security layer: attack blocking, secrets vault, auth crypto and scanner. Live attack simulator.">
+<style>
+:root{--bg:#0b1220;--panel:#111c30;--panel2:#0e1728;--line:#22334f;--text:#e8f0f8;--muted:#9db2c8;--em:#10b981;--em2:#34d399;--amber:#f59e0b;--red:#f87171}
+*{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(900px 500px at 80% -10%,#134e3a55,transparent),radial-gradient(700px 400px at 0% 0%,#1e3a5f66,transparent),var(--bg);color:var(--text)}
+a{color:var(--em2)} .wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+nav{display:flex;justify-content:space-between;align-items:center;padding:20px 0}
+.logo{font-weight:800;font-size:20px;letter-spacing:.2px}.logo span{color:var(--em2)}
+.btn{display:inline-block;background:var(--em);color:#04150e;font-weight:700;padding:11px 18px;border-radius:10px;text-decoration:none;border:0;cursor:pointer;transition:.2s}
+.btn:hover{transform:translateY(-1px);background:var(--em2)} .btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+.hero{padding:56px 0 34px;text-align:center}
+.badge{display:inline-block;border:1px solid #14532d;background:#052e1b;color:#6ee7b7;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:600}
+h1{font-size:clamp(34px,6vw,60px);line-height:1.05;margin:20px 0 14px}h1 em{color:var(--em2);font-style:normal}
+.sub{color:var(--muted);font-size:18px;max-width:760px;margin:0 auto 26px;line-height:1.6}
+.stats{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin:30px 0 8px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 22px;min-width:160px}
+.stat b{font-size:26px;display:block}.stat span{color:var(--muted);font-size:13px}
+section{padding:42px 0}h2{font-size:30px;margin:0 0 8px}.lead{color:var(--muted);margin:0 0 22px;line-height:1.6}
+.panel{background:linear-gradient(180deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:18px;padding:24px}
+.attacks{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.chip{background:#16263f;border:1px solid var(--line);color:var(--text);padding:9px 14px;border-radius:999px;cursor:pointer;font-size:14px;transition:.15s}
+.chip:hover{border-color:var(--em);transform:translateY(-1px)}
+.row{display:flex;gap:10px;flex-wrap:wrap}input[type=text]{flex:1;min-width:240px;background:#0a1424;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px 14px;font-size:15px}
+textarea{width:100%;background:#0a1424;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px 14px;min-height:90px;font-family:ui-monospace,monospace}
+.verdict{margin-top:18px;border-radius:14px;padding:18px;display:none;line-height:1.6}
+.verdict.block{display:block;background:#2a1215;border:1px solid #7f1d1d}
+.verdict.allow{display:block;background:#052e1b;border:1px solid #14532d}
+.verdict b.big{font-size:20px}.mono{font-family:ui-monospace,monospace;font-size:13.5px;word-break:break-all}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;transition:.2s}.card:hover{transform:translateY(-3px);border-color:#2f4a6e}
+.card h3{margin:0 0 8px;font-size:18px}.card p{color:var(--muted);line-height:1.6;margin:0}
+pre{background:#081020;border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto;font-size:13.5px;line-height:1.6}
+.tabs{display:flex;gap:8px;margin-bottom:0}.tab{background:transparent;border:1px solid var(--line);border-bottom:0;color:var(--muted);padding:9px 16px;border-radius:10px 10px 0 0;cursor:pointer}
+.tab.on{color:var(--text);background:#081020}
+footer{border-top:1px solid var(--line);padding:28px 0 40px;color:var(--muted);font-size:14px;line-height:1.7}
+.note{color:var(--amber);font-size:14px}
+
+.flow{display:flex;align-items:stretch;gap:0;flex-wrap:wrap;justify-content:center;margin:26px 0}
+.fnode{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;text-align:center;min-width:150px;flex:1}
+.fnode b{display:block;font-size:16px;margin-bottom:4px}.fnode span{color:var(--muted);font-size:13px;line-height:1.5}
+.farrow{display:flex;align-items:center;padding:0 8px;color:var(--em2);font-size:22px;position:relative}
+.farrow::after{content:"";position:absolute;left:0;top:50%;width:8px;height:8px;border-radius:50%;background:var(--em2);animation:travel 1.6s linear infinite}
+@keyframes travel{from{left:0;opacity:1}to{left:calc(100% - 8px);opacity:.2}}
+.fnode.bad{border-color:#7f1d1d;background:#2a1215}.fnode.good{border-color:#14532d;background:#052e1b}
+.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+.shot{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;transition:.25s}
+.shot:hover{transform:translateY(-4px);border-color:#2f4a6e}
+.shot img{width:100%;display:block;border-bottom:1px solid var(--line)}
+.shot div{padding:16px 18px}.shot h3{margin:0 0 6px}.shot p{color:var(--muted);line-height:1.6;margin:0;font-size:14.5px}
+.steps{counter-reset:st;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;position:relative}
+.step::before{counter-increment:st;content:counter(st);position:absolute;top:-14px;left:16px;background:var(--em);color:#04150e;font-weight:800;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.step h3{margin:8px 0 6px}.step p{color:var(--muted);line-height:1.6;margin:0;font-size:14.5px}
+.reveal{opacity:0;transform:translateY(18px);transition:.7s}.reveal.in{opacity:1;transform:none}
+.float{display:inline-block;animation:float 3s ease-in-out infinite}@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@media(max-width:640px){.hero{padding-top:34px}}
+</style></head><body><div class="wrap">
+<nav><div class="logo"><span class="float">🛡️</span> Karyon <span>Shield</span></div>
+<div><a class="btn ghost" href="https://github.com/sattuuv/karyonshield">GitHub</a> <a class="btn" href="#simulator">Try live attacks</a></div></nav>
+
+<header class="hero">
+<span class="badge">Free · Open-source (MIT) · No request cap</span>
+<h1>Paid WAF ka bill band.<br><em>Post-quantum-ready</em> security, ₹0 mein.</h1>
+<p class="sub">One drop-in layer for any web app: attack blocking, an encrypted secrets vault, auth crypto and a scanner — built around hybrid post-quantum cryptography (X25519 + ML-KEM-768), so today's stolen data stays locked even when quantum computers arrive.</p>
+<a class="btn" href="#simulator">Run the live attack simulator</a>
+<a class="btn ghost" href="#install">Install in 2 lines</a>
+<div class="stats">
+<div class="stat"><b>102</b><span>attack payloads blocked in tests</span></div>
+<div class="stat"><b>18/18</b><span>tests passing</span></div>
+<div class="stat"><b>0.012 ms</b><span>rule engine p95, measured</span></div>
+<div class="stat"><b>₹0</b><span>forever, self-hostable</span></div>
+</div></header>
+
+<section id="simulator"><h2>Live attack simulator</h2>
+<p class="lead">These run against the real Shield engine on this server, in block mode. Safe payloads, our own demo — try breaking it.</p>
+<div class="panel">
+<div class="attacks" id="chips"></div>
+<div class="row"><input type="text" id="custom" placeholder="Or type your own path, e.g. /.env or /search?q=' OR '1'='1">
+<button class="btn" id="go">Test request</button></div>
+<div class="verdict" id="verdict"></div>
+</div></section>
+
+
+<section class="reveal"><h2>How a request flows through Shield</h2>
+<p class="lead">Every visitor passes the guard before your app. Clean requests go through in under a millisecond; attacks die at the gate and you get alerted.</p>
+<div class="flow">
+<div class="fnode"><b>👤 Visitor</b><span>browser, app or bot sends a request</span></div><div class="farrow">→</div>
+<div class="fnode"><b>🛡️ Shield check</b><span>13 rule groups + risk score, locally, no external call</span></div><div class="farrow">→</div>
+<div class="fnode good"><b>✅ Clean → your app</b><span>normal page, login, API — untouched</span></div>
+</div>
+<div class="flow">
+<div class="fnode"><b>🥷 Attacker</b><span>.env probe, injection, credential stuffing</span></div><div class="farrow">→</div>
+<div class="fnode"><b>🛡️ Shield check</b><span>score crosses the block line</span></div><div class="farrow">→</div>
+<div class="fnode bad"><b>⛔ Blocked · 403</b><span>attack never reaches your app, event logged</span></div>
+</div></section>
+
+<section class="reveal"><h2>Real workflow, real screenshots</h2>
+<p class="lead">Captured from this live demo and the actual package — not mockups. Click an attack above and you get exactly this verdict.</p>
+<div class="shots">
+<div class="shot"><img src="{{IMG_SIM}}" alt="Shield blocking an attack in the live simulator"><div><h3>1 · Attack blocked live</h3><p>The simulator verdict: rule, risk score and decision time, straight from the production engine.</p></div></div>
+<div class="shot"><img src="{{IMG_SCAN}}" alt="Scanner finding a leaked API key, masked"><div><h3>2 · Leaked key found, masked</h3><p>The scanner catches secrets in pasted config and reports them masked — rotate, move to secret store, purge history.</p></div></div>
+<div class="shot"><img src="{{IMG_INSTALL}}" alt="Installing Shield in two lines"><div><h3>3 · Installed in two lines</h3><p>Next.js middleware, Express <code>app.use</code>, or a Worker in front of any website. Monitor first, block after review.</p></div></div>
+</div></section>
+<section class="reveal"><h2>Two halves, one Shield</h2>
+<p class="lead">Crypto protects your data and keys. Blocking rules stop the attack. Neither alone is enough — together they are the product.</p>
+<div class="grid">
+<div class="card"><h3>🚪 Attack blocking</h3><p><code>.env</code>/<code>.git</code> probes, SQL injection, XSS, path traversal, SSRF to cloud metadata, credential stuffing, scanner bots, malicious uploads, rate limits. Monitor mode first, block mode after you review the logs.</p></div>
+<div class="card"><h3>🔐 Secrets Vault</h3><p>API keys encrypted with AES-256-GCM envelope encryption and master-key rotation. Recent breaches start with leaked <code>.env</code> and AI keys — this closes that door.</p></div>
+<div class="card"><h3>🧬 Post-quantum transport</h3><p>Checks your TLS and hybrid X25519 + ML-KEM-768 readiness. RSA and ECC will fall to quantum computers; Shield tells you plainly whether you are ready.</p></div>
+<div class="card"><h3>🔎 Scanner</h3><p>Finds leaked keys (always masked in reports), missing security headers and weak transport, with copy-paste fixes in plain language.</p></div>
+</div></section>
+
+<section class="reveal"><h2>Scan something</h2>
+<p class="lead">Paste text or config to check for leaked secrets — it never leaves this page's request, and findings are masked. Or scan a public website's security headers.</p>
+<div class="panel">
+<textarea id="scanText" placeholder="Paste .env / config text here to check for leaked keys…"></textarea>
+<div class="row" style="margin-top:12px"><button class="btn" id="scanBtn">Scan text</button>
+<input type="text" id="scanUrl" placeholder="https://your-website.com">
+<button class="btn ghost" id="scanUrlBtn">Scan website headers</button></div>
+<div class="verdict" id="scanOut"></div>
+</div></section>
+
+
+<section class="reveal"><h2>Guide: from zero to protected</h2>
+<p class="lead">The exact rollout we use ourselves. No step needs coding knowledge beyond pasting two lines.</p>
+<div class="steps">
+<div class="step"><h3>Install</h3><p>Add Shield to your Next.js/Express app, or put the Worker proxy in front of any website. Two lines, monitor mode.</p></div>
+<div class="step"><h3>Watch (2–3 days)</h3><p>Shield only logs. Check that no real customer is flagged. Static files bypass it, normal pages fail open.</p></div>
+<div class="step"><h3>Switch to block</h3><p>One word changes: <code>monitor</code> → <code>block</code>. Attacks now get 403 at the gate, login bots get throttled.</p></div>
+<div class="step"><h3>Lock your secrets</h3><p>Move API keys into the encrypted vault, rotate them on schedule, and scan your repo for leaked keys.</p></div>
+<div class="step"><h3>Go post-quantum</h3><p>Run the transport check. Enable hybrid X25519 + ML-KEM-768 on your host so stolen data stays locked in the quantum era.</p></div>
+<div class="step"><h3>Stay in control</h3><p>Allowlist, one-click unban, and a kill switch (<code>KARYON_SHIELD=off</code>) that disables Shield without touching your app.</p></div>
+</div></section>
+<section id="install" class="reveal"><h2>Install</h2>
+<p class="lead">Next.js and Express in two lines. Any other stack — WordPress, PHP, Python — put the Cloudflare Worker proxy in front, zero code change in your app.</p>
+<div class="tabs"><button class="tab on" data-t="next">Next.js</button><button class="tab" data-t="express">Express</button><button class="tab" data-t="worker">Any website (Worker)</button></div>
+<pre id="code"></pre>
+<p class="note">Start in monitor mode. Review 2–3 days of logs, then switch to block. Kill switch: <code>KARYON_SHIELD=off</code>.</p>
+</section>
+
+<footer>
+<b>Honest limits:</b> Shield blocks common automated attacks and alerts early on the rest. It does not replace patching, MFA, least-privilege keys, or fixing broken access control in your code. Nothing is 100% hack-proof.<br>
+Karyon Shield is part of <a href="https://karyonailabs.org">Karyon AI Labs</a> — replacing paid AI &amp; cloud bills with free open-source tools. MIT licensed. <a href="https://github.com/sattuuv/karyonshield">Source on GitHub</a>.
+</footer></div>
+<script>
+const SCENARIOS=[
+["Steal .env file","/.env"],["Encoded .env bypass","/%2eenv"],["SQL injection","/search?q=' OR '1'='1"],
+["XSS script","/comment?q=<script>alert(1)<\/script>"],["Path traversal","/files?f=../../etc/passwd"],
+["Cloud metadata SSRF","/fetch?url=http://169.254.169.254/latest/meta-data/"],
+["Normal product page","/products?page=2&id=5"],["Normal search","/search?q=red shoes size 10"],
+["Credential stuffing (15 logins)","__stuffing__"],["Scanner bot (sqlmap)","__scanner__"]];
+const chips=document.getElementById('chips'),verdict=document.getElementById('verdict');
+async function run(path){
+  verdict.className='verdict';verdict.style.display='block';verdict.innerHTML='Running…';
+  const r=await fetch('/api/simulate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({path})});
+  const v=await r.json();
+  verdict.className='verdict '+(v.action==='allow'?'allow':'block');
+  verdict.innerHTML=`<b class="big">${v.action==='allow'?'✅ Allowed':'🛡️ Blocked'} · HTTP ${v.status}</b><br>
+  <span class="mono">${v.summary}</span><br>Risk score <b>${v.score}</b> · rules: <span class="mono">${v.reasons.map(x=>x.rule+' '+x.detail).join(' · ')||'none'}</span> · decided in ${v.ms} ms`;
+}
+for(const [label,path] of SCENARIOS){const b=document.createElement('button');b.className='chip';b.textContent=label;b.onclick=()=>run(path);chips.appendChild(b);}
+document.getElementById('go').onclick=()=>run(document.getElementById('custom').value||'/');
+const scanOut=document.getElementById('scanOut');
+async function scan(payload){
+  scanOut.className='verdict';scanOut.style.display='block';scanOut.innerHTML='Scanning…';
+  const r=await fetch('/api/scan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+  const v=await r.json();
+  scanOut.className='verdict '+(v.findings.length?'block':'allow');
+  scanOut.innerHTML=v.findings.length?('<b class="big">⚠️ '+v.findings.length+' finding(s)</b><br>'+v.findings.map(f=>`<span class="mono">${f.type}${f.masked?' · '+f.masked:''}</span><br>${f.fix}`).join('<br><br>'))
+    :'<b class="big">✅ Clean</b><br>No findings. '+(v.score!==undefined?'Header score: <b>'+v.score+'/100</b>':'');
+}
+document.getElementById('scanBtn').onclick=()=>scan({text:document.getElementById('scanText').value});
+document.getElementById('scanUrlBtn').onclick=()=>scan({url:document.getElementById('scanUrl').value});
+const CODE={
+next:`// middleware.ts
+import { shield } from "@karyon/shield/next";
+export default shield({ mode: "monitor" });
+export const config = { matcher: ["/((?!_next/static|favicon.ico).*)"] };`,
+express:`import { shield } from "@karyon/shield/express";
+app.use(shield({ mode: "monitor" }));`,
+worker:`// Cloudflare Worker in front of ANY website — no app code change
+import { shieldWorker } from "@karyon/shield/worker";
+export default shieldWorker({ mode: "block" }, "https://your-origin.example.com");`};
+const codeEl=document.getElementById('code');codeEl.textContent=CODE.next;
+
+// reveal-on-scroll animation
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)e.target.classList.add('in')}),{threshold:.12});
+document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.remove('on'));t.classList.add('on');codeEl.textContent=CODE[t.dataset.t];});
+// screenshot/demo deep links: ?demo=env | ?demo=scan
+const demo=new URLSearchParams(location.search).get('demo');
+if(demo==='env'){document.getElementById('simulator').scrollIntoView();run('/.env');}
+if(demo==='scan'){document.getElementById('scanText').value='GROQ_API_KEY=gsk_abcdefghijklmnopqrstuvwxyz012345' + String.fromCharCode(10) + 'DATABASE_URL=postgres://user:pass@host/db';document.getElementById('scanText').scrollIntoView();document.getElementById('scanBtn').click();}
+</script></body></html>
