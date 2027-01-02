@@ -39,14 +39,19 @@ const INJECTION = [
 ];
 
 const TRAVERSAL = [/\.\.[/\\]/, /%2e%2e/i, /\.\.%2f/i, /\.\.;/, /%c0%(af|9c)/i, /\/etc\/passwd\b/i, /\/proc\/self\b/i, /\0/];
-const PRIVATE_HOST = String.raw`(?:localhost|127(?:\.\d+){1,3}|0\.0\.0\.0|0|\[(?:0*:){2,7}0*1\]|\[::ffff:(?:127\.\d+\.\d+\.\d+|7f00:1)\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|2130706433|2852039166|167772161|3232235521|0x7f[0-9a-f]{6}|0x7f\.0\.0\.1|0177(?:\.0+){2}\.0*1|017700000001)`;
+// Includes the short/encoded loopback spellings resolvers accept:
+// 127.1, 0x7f.1, 0x7f000001, decimal 2130706433+, 0177.0.0.1, localhost.,
+// IPv4-mapped IPv6, ULA/link-local IPv6, CGNAT 100.64/10, benchmarking 198.18/15.
+const PRIVATE_HOST = String.raw`(?:localhost\.?|127(?:\.\d+){1,3}|0\.0\.0\.0|0|\[(?:(?:::1|0:0:0:0:0:0:0:1|(?:0*:){2,7}0*1)|::ffff:(?:7f[0-9a-f]{2}:[0-9a-f]{1,4}|127\.\d+\.\d+\.\d+)|(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):[^\]]*)\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|198\.(?:1[89])\.\d+\.\d+|21[3-4]\d{7}|2852039166|167772161|3232235521|0x7f(?:\.[0-9a-f]{1,6})?|0x7f[0-9a-f]{6}|0177(?:\.0+){2}\.0*1|017700000001)`;
 const SSRF = [
   /169\.254\.169\.254/, /metadata\.google\.internal/i, /100\.100\.100\.200/,
   /\bfile:\/\//i, /\bgopher:\/\//i, /\bdict:\/\//i,
   // Param pointing at a private host. Covers query (`?next=http://127.…`),
   // form (`url=http://…`) and JSON bodies (`{"url":"http://localhost…"}`),
   // while a comment merely mentioning http://localhost:3000 passes.
-  new RegExp(String.raw`\b\w*(url|uri|target|redirect|callback|fetch|proxy|dest|host|next|return|continue|goto|endpoint|webhook|image|src|link)["']?\s*[:=]\s*["']?(?:https?:)?//${PRIVATE_HOST}`, "i"),
+  // Optional scheme (protocol-relative //127.0.0.1) and optional userinfo
+  // (http://example.com@127.0.0.1) must not hide the real host.
+  new RegExp(String.raw`\b\w*(url|uri|target|redirect|callback|fetch|proxy|dest|host|next|return|continue|goto|endpoint|webhook|image|src|link)["']?\s*[:=]\s*["']?(?:https?:)?//(?:[^@\s/'"]+@)?${PRIVATE_HOST}`, "i"),
 ];
 // True scanners vs generic HTTP clients: curl/python-requests/go-http-client
 // are normal API clients, so they only add a weak signal (blueprint §5: one
@@ -194,14 +199,16 @@ export function createShield(config = {}) {
   function evaluate(req = {}) {
     if (!req || typeof req !== "object") req = {};
     const started = performance.now();
+    // Malformed caller input (numeric method, array header) must degrade
+    // to a verdict, never throw out of evaluate() (fail-open, §16).
     const method = String(req.method || "GET").toUpperCase();
     const rawUrl = String(req.url || "/");
     let pathname = rawUrl, search = "";
     try { const u = new URL(rawUrl, "http://shield.local"); pathname = u.pathname; search = u.search; } catch {}
     const path = classifyPath(pathname);
     const xff = req.headers?.["x-forwarded-for"];
-    const ip = req.ip || String(Array.isArray(xff) ? xff[0] : xff || "").split(",")[0]?.trim() || "unknown";
-    const headers = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+    const ip = String(req.ip || (Array.isArray(xff) ? xff[0] : xff) || "").split(",")[0].trim() || "unknown";
+    const headers = Object.fromEntries(Object.entries(req.headers || {}).map(([k, v]) => [String(k).toLowerCase(), Array.isArray(v) ? v.join(", ") : String(v)]));
     const reasons = []; let score = 0;
     const add = (rule, pts, detail) => { score += pts; reasons.push({ rule, pts, detail }); };
     const disabled = !cfg.enabled || envKillSwitch();
